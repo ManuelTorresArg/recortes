@@ -1,6 +1,6 @@
 # Recortes
 
-Capturas de pantalla al estilo Snipaste para Linux (X11). Python 3 + PyQt6.
+Capturas de pantalla al estilo Snipaste para Linux (X11). Python 3 + PySide6 (Qt 6, LGPL).
 
 ## Instalación
 

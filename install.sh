@@ -32,7 +32,7 @@ fi
 
 # 2) Qt >= 6.5 necesita libxcb-cursor0 en X11
 if ! ldconfig -p | grep -q libxcb-cursor.so.0; then
-  QTLIB="$("$DIR/.venv/bin/python" -c 'import PyQt6, os; print(os.path.join(os.path.dirname(PyQt6.__file__), "Qt6", "lib"))')"
+  QTLIB="$("$DIR/.venv/bin/python" -c 'import PySide6, os; print(os.path.join(os.path.dirname(PySide6.__file__), "Qt", "lib"))')"
   if [[ ! -e "$QTLIB/libxcb-cursor.so.0" ]]; then
     echo "Falta libxcb-cursor0; la descargo localmente (recomendado: sudo apt install libxcb-cursor0)."
     tmp="$(mktemp -d)"; (cd "$tmp" && apt download libxcb-cursor0 >/dev/null)

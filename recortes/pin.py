@@ -1,16 +1,16 @@
 """Ventana fijada (imagen flotante siempre visible)."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QPoint, QPointF, QRect, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import QMenu, QWidget
+from PySide6.QtCore import QPoint, QPointF, QRect, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QMenu, QWidget
 
 from .utils import ACCENT, copy_pixmap, save_pixmap
 
 
 class PinWindow(QWidget):
-    closed = pyqtSignal(object)
-    closeAllRequested = pyqtSignal()
+    closed = Signal(object)
+    closeAllRequested = Signal()
 
     MIN_SCALE, MAX_SCALE = 0.1, 8.0
 

@@ -1,2 +1,3 @@
-PyQt6>=6.6
+PySide6-Essentials>=6.6
 python-xlib>=0.33
+jeepney>=0.8

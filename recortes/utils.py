@@ -4,9 +4,9 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint, QRect, QRectF, QSettings, QStandardPaths, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import QApplication, QFileDialog
+from PySide6.QtCore import QPoint, QRect, QRectF, QSettings, QStandardPaths, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QApplication, QFileDialog
 
 ACCENT = QColor("#1e90ff")
 
@@ -16,7 +16,7 @@ def settings() -> QSettings:
 
 
 def default_save_dir() -> Path:
-    last = settings().value("last_dir", "", str)
+    last = settings().value("last_dir", "", type=str)
     if last and Path(last).is_dir():
         return Path(last)
     pics = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)

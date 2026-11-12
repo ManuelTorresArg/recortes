@@ -11,10 +11,10 @@ import traceback
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint, QTimer
-from PyQt6.QtGui import QCursor, QPixmap
-from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtCore import QPoint, QTimer
+from PySide6.QtGui import QCursor, QPixmap
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from .capture import CaptureOverlay, grab_desktop
 from .pin import PinWindow
@@ -37,7 +37,7 @@ def setup_logging() -> None:
 def install_excepthook(controller: "Recortes") -> None:
     """Evita que una excepción no atrapada cierre el proceso.
 
-    PyQt6 aborta la aplicación ante excepciones no manejadas en slots; eso haría perder
+    Una excepción no manejada en un slot puede abortar la app (PyQt6) o dejar estado roto; perdería
     los recortes fijados y el portapapeles (en X11 lo mantiene el proceso que copió).
     """
     last_notice = [0.0]
@@ -100,7 +100,7 @@ class Recortes:
             sock.disconnected.connect(sock.deleteLater)
 
     def _on_message(self, sock: QLocalSocket):
-        cmd = bytes(sock.readAll()).decode(errors="ignore").strip()
+        cmd = sock.readAll().data().decode(errors="ignore").strip()
         self.run(cmd)
 
     def run(self, cmd: str):

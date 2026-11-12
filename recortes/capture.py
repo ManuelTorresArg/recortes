@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import (QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter,
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import (QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter,
                          QPainterPath, QPen, QPixmap)
-from PyQt6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLineEdit, QToolButton, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLineEdit, QToolButton, QWidget
 
 from . import shapes
 from .utils import ACCENT, copy_pixmap
@@ -60,10 +60,10 @@ def _dot_icon(diameter: int) -> QIcon:
 
 
 class ToolBar(QFrame):
-    toolChanged = pyqtSignal(object)      # str | None
-    colorChanged = pyqtSignal(QColor)
-    widthChanged = pyqtSignal(int)
-    action = pyqtSignal(str)
+    toolChanged = Signal(object)      # str | None
+    colorChanged = Signal(QColor)
+    widthChanged = Signal(int)
+    action = Signal(str)
 
     TOOLS = [("rect", "▭", "Rectángulo (R)"), ("ellipse", "◯", "Elipse (E)"),
              ("arrow", "➜", "Flecha (A)"), ("pen", "✎", "Lápiz (P)"),
@@ -164,8 +164,8 @@ class _TextEdit(QLineEdit):
     QLineEdit ignora esas teclas y las deja subir al overlay, que las interpretaría como
     "copiar y cerrar" o "salir".
     """
-    committed = pyqtSignal()
-    cancelled = pyqtSignal()
+    committed = Signal()
+    cancelled = Signal()
 
     def keyPressEvent(self, e):
         if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -179,9 +179,9 @@ class _TextEdit(QLineEdit):
 
 
 class CaptureOverlay(QWidget):
-    pinRequested = pyqtSignal(QPixmap, QPoint)
-    saveRequested = pyqtSignal(QPixmap)
-    finished = pyqtSignal()
+    pinRequested = Signal(QPixmap, QPoint)
+    saveRequested = Signal(QPixmap)
+    finished = Signal()
 
     TOOL_KEYS = {Qt.Key.Key_R: "rect", Qt.Key.Key_E: "ellipse", Qt.Key.Key_A: "arrow",
                  Qt.Key.Key_P: "pen", Qt.Key.Key_M: "marker", Qt.Key.Key_T: "text",
