@@ -1,12 +1,16 @@
-"""Captura de pantalla: overlay de selección, lupa, anotaciones y barra de herramientas."""
+"""Captura de pantalla: overlay de selección, lupa, anotaciones y barra de herramientas.
+
+El mismo overlay se usa en modo "fijo" (fixed=QRect) para anotar un recorte ya fijado:
+la selección no se puede cambiar y ✓ aplica los cambios en lugar de copiar.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import (QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter,
-                         QPainterPath, QPen, QPixmap)
-from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLineEdit, QToolButton, QWidget
+from PySide6.QtGui import (QColor, QCursor, QFont, QFontMetricsF, QGuiApplication, QIcon, QImage, QPainter,
+                           QPainterPath, QPen, QPixmap)
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QPlainTextEdit, QToolButton, QWidget
 
 from . import shapes
 from .utils import ACCENT, copy_pixmap
@@ -16,6 +20,7 @@ COLORS = ["#ff3b30", "#ffcc00", "#34c759", "#0a84ff", "#ffffff", "#000000"]
 WIDTHS = {"S": 2, "M": 4, "L": 7}
 TEXT_PX = {2: 16, 4: 22, 7: 32}
 HANDLE = 7
+TEXT_INSET = 3  # borde (1px) + margen del documento (2px) del editor de texto
 
 
 @dataclass
@@ -27,27 +32,40 @@ class Screenshot:
     windows: list[QRect]     # ventanas visibles (lógicas, globales), la de arriba primero
 
 
-def grab_desktop() -> Screenshot:
+def _virtual_geometry() -> tuple[QRect, float, list[QRect]]:
     screens = QGuiApplication.screens()
     virt = QRect()
     for s in screens:
         virt = virt.united(s.geometry())
-    dpr = max(s.devicePixelRatio() for s in screens)
+    return virt, max(s.devicePixelRatio() for s in screens), [s.geometry() for s in screens]
+
+
+def grab_desktop() -> Screenshot:
+    from . import wayland
+
+    virt, dpr, screen_rects = _virtual_geometry()
     canvas = QPixmap(round(virt.width() * dpr), round(virt.height() * dpr))
     canvas.setDevicePixelRatio(dpr)
     canvas.fill(Qt.GlobalColor.black)
     p = QPainter(canvas)
-    for s in screens:
-        g = s.geometry()
-        p.drawPixmap(QRect(g.topLeft() - virt.topLeft(), g.size()), s.grabWindow(0))
+    windows: list[QRect] = []
+    if wayland.is_wayland():
+        path = wayland.portal_screenshot()
+        if path:
+            img = QImage(path)
+            wayland.discard_portal_file(path)
+            p.drawImage(QRect(QPoint(0, 0), virt.size()), img)
+    else:
+        for s in QGuiApplication.screens():
+            g = s.geometry()
+            p.drawPixmap(QRect(g.topLeft() - virt.topLeft(), g.size()), s.grabWindow(0))
+        windows = [QRect(round(x / dpr), round(y / dpr), round(w / dpr), round(h / dpr)).intersected(virt)
+                   for x, y, w, h in list_window_rects()]
     p.end()
-    windows = [QRect(round(x / dpr), round(y / dpr), round(w / dpr), round(h / dpr)).intersected(virt)
-               for x, y, w, h in list_window_rects()]
-    return Screenshot(canvas, virt, dpr, [s.geometry() for s in screens],
-                      [w for w in windows if not w.isEmpty()])
+    return Screenshot(canvas, virt, dpr, screen_rects, [w for w in windows if not w.isEmpty()])
 
 
-def _dot_icon(diameter: int) -> QIcon:
+def _dot_icon(diameter: float) -> QIcon:
     pm = QPixmap(20, 20)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
@@ -67,14 +85,17 @@ class ToolBar(QFrame):
 
     TOOLS = [("rect", "▭", "Rectángulo (R)"), ("ellipse", "◯", "Elipse (E)"),
              ("arrow", "➜", "Flecha (A)"), ("pen", "✎", "Lápiz (P)"),
-             ("marker", "▌", "Resaltador (M)"), ("text", "T", "Texto (T)"),
+             ("marker", "▌", "Resaltador (M)"), ("text", "T", "Texto (T) — Shift+Enter: nueva línea"),
+             ("step", "①", "Numeración (N)"),
              ("mosaic", "▦", "Pixelar (X) — no es seguro para datos sensibles"),
              ("redact", "■", "Tapar en negro sólido (B) — usar para datos sensibles")]
-    ACTIONS = [("undo", "↶", "Deshacer (Ctrl+Z)"), ("pin", "📌", "Fijar en pantalla (F3 / Ctrl+T)"),
+    ACTIONS = [("undo", "↶", "Deshacer (Ctrl+Z) · Rehacer: Ctrl+Y"),
+               ("ocr", "Aa", "Extraer texto (OCR) al portapapeles"),
+               ("pin", "📌", "Fijar en pantalla (F3 / Ctrl+T)"),
                ("save", "💾", "Guardar (Ctrl+S)"), ("cancel", "✕", "Cancelar (Esc)"),
                ("copy", "✓", "Copiar al portapapeles (Enter / Ctrl+C)")]
 
-    def __init__(self, parent):
+    def __init__(self, parent, edit_mode: bool = False):
         super().__init__(parent)
         self.setObjectName("tb")
         self.setStyleSheet("""
@@ -115,11 +136,19 @@ class ToolBar(QFrame):
             lay.addWidget(b)
         self.width_buttons[WIDTHS["M"]].setChecked(True)
         lay.addWidget(self._sep())
+        self.action_buttons: dict[str, QToolButton] = {}
         for key, label, tip in self.ACTIONS:
+            if edit_mode and key in ("ocr", "pin", "save"):
+                continue
+            if edit_mode and key == "copy":
+                tip = "Aplicar cambios (Enter)"
             b = self._button(label, tip)
             if key == "copy":
                 b.setStyleSheet("QToolButton { color: #4cd964; font-weight: bold; }")
+            elif key == "ocr":
+                b.setStyleSheet("QToolButton { font-size: 13px; font-weight: bold; }")
             b.clicked.connect(lambda _=False, k=key: self.action.emit(k))
+            self.action_buttons[key] = b
             lay.addWidget(b)
         self.adjustSize()
 
@@ -139,13 +168,11 @@ class ToolBar(QFrame):
         return s
 
     def select_tool(self, key: str | None, toggle=False):
-        current = next((k for k, b in self.tool_buttons.items() if b.isChecked() and k != key), None)
         if toggle and key and not self.tool_buttons[key].isChecked():
             key = None  # se volvió a hacer clic sobre la herramienta activa
         for k, b in self.tool_buttons.items():
             b.setChecked(k == key)
-        if key != current or toggle:
-            self.toolChanged.emit(key)
+        self.toolChanged.emit(key)
 
     def _pick_color(self, c, button):
         for b in self.color_buttons:
@@ -158,19 +185,50 @@ class ToolBar(QFrame):
         self.widthChanged.emit(w)
 
 
-class _TextEdit(QLineEdit):
-    """Campo de texto que consume Enter/Esc.
+class TextEditor(QPlainTextEdit):
+    """Editor de texto en línea. Enter confirma, Shift+Enter agrega línea, Esc cancela.
 
-    QLineEdit ignora esas teclas y las deja subir al overlay, que las interpretaría como
+    Consume Enter/Esc: si las dejara pasar, el overlay las interpretaría como
     "copiar y cerrar" o "salir".
     """
     committed = Signal()
     cancelled = Signal()
 
+    def __init__(self, parent, font: QFont, color: QColor, text: str = ""):
+        super().__init__(parent)
+        self.setFont(font)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.document().setDocumentMargin(TEXT_INSET - 1)
+        self.set_color(color)
+        self.textChanged.connect(self._fit)
+        self.setPlainText(text)
+        self.moveCursor(self.textCursor().MoveOperation.End)
+        self._fit()
+
+    def set_color(self, color: QColor):
+        self.color = QColor(color)
+        c = color.name()
+        self.setStyleSheet(f"QPlainTextEdit {{ background: rgba(255,255,255,40); color: {c};"
+                           f" border: 1px dashed {c}; padding: 0px; }}")
+
+    def _fit(self):
+        fm = QFontMetricsF(self.font())
+        lines = (self.toPlainText() or " ").split("\n")
+        w = max(fm.horizontalAdvance(line) for line in lines)
+        h = fm.lineSpacing() * len(lines)
+        pad = 2 * TEXT_INSET
+        self.resize(int(w + pad + 14), int(h + pad + 2))
+
     def keyPressEvent(self, e):
         if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             e.accept()
-            self.committed.emit()
+            if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self.insertPlainText("\n")
+            else:
+                self.committed.emit()
         elif e.key() == Qt.Key.Key_Escape:
             e.accept()
             self.cancelled.emit()
@@ -181,13 +239,16 @@ class _TextEdit(QLineEdit):
 class CaptureOverlay(QWidget):
     pinRequested = Signal(QPixmap, QPoint)
     saveRequested = Signal(QPixmap)
+    ocrRequested = Signal(QPixmap)
+    captured = Signal(QPixmap, QRect)     # cada salida (copiar/guardar/fijar/OCR), para el historial
+    editFinished = Signal(QPixmap)        # modo fijo: imagen anotada
     finished = Signal()
 
     TOOL_KEYS = {Qt.Key.Key_R: "rect", Qt.Key.Key_E: "ellipse", Qt.Key.Key_A: "arrow",
                  Qt.Key.Key_P: "pen", Qt.Key.Key_M: "marker", Qt.Key.Key_T: "text",
-                 Qt.Key.Key_X: "mosaic", Qt.Key.Key_B: "redact"}
+                 Qt.Key.Key_N: "step", Qt.Key.Key_X: "mosaic", Qt.Key.Key_B: "redact"}
 
-    def __init__(self, shot: Screenshot):
+    def __init__(self, shot: Screenshot, history_rects: list[QRect] | None = None, fixed: QRect | None = None):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                          | Qt.WindowType.Tool | Qt.WindowType.X11BypassWindowManagerHint)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -200,29 +261,40 @@ class CaptureOverlay(QWidget):
         off = shot.geometry.topLeft()
         self.screen_rects = [r.translated(-off) for r in shot.screens]
         self.window_rects = [r.translated(-off) for r in shot.windows]
+        self.history_rects = [r.translated(-off).intersected(QRect(QPoint(0, 0), shot.geometry.size()))
+                              for r in (history_rects or [])]
+        self.history_rects = [r for r in self.history_rects if not r.isEmpty()]
+        self.history_index = -1
         self.setGeometry(self.virt)
 
-        self.sel: QRect | None = None
+        self.fixed = fixed is not None
+        self.sel: QRect | None = fixed.translated(-off) if fixed is not None else None
         self.hover_rect: QRect | None = None
-        self.drag: str | None = None          # new | move | resize | draw
+        self.drag: str | None = None          # new | move | resize | draw | shape
         self.handle: str | None = None
         self.origin = QPoint()
         self.orig_sel = QRect()
         self.cursor_pos = QCursor.pos() - off
 
         self.shapes: list[shapes.Shape] = []
+        self.undo_stack: list[list[shapes.Shape]] = []
+        self.redo_stack: list[list[shapes.Shape]] = []
+        self.selected: int | None = None      # índice de la forma seleccionada
+        self._drag_shape: shapes.Shape | None = None
+        self._pre_drag: list[shapes.Shape] | None = None
         self.current: shapes.Shape | None = None
         self.tool: str | None = None
         self.color = QColor(COLORS[0])
         self.pen_width = WIDTHS["M"]
-        self.text_edit: QLineEdit | None = None
+        self.text_edit: TextEditor | None = None
+        self.editing_index: int | None = None
         self._done = False
 
-        self.toolbar = ToolBar(self)
+        self.toolbar = ToolBar(self, edit_mode=self.fixed)
         self.toolbar.hide()
         self.toolbar.toolChanged.connect(self._set_tool)
-        self.toolbar.colorChanged.connect(lambda c: setattr(self, "color", c))
-        self.toolbar.widthChanged.connect(lambda w: setattr(self, "pen_width", w))
+        self.toolbar.colorChanged.connect(self._set_color)
+        self.toolbar.widthChanged.connect(self._set_width)
         self.toolbar.action.connect(self._on_action)
 
     # --- ciclo de vida ----------------------------------------------------
@@ -232,6 +304,7 @@ class CaptureOverlay(QWidget):
         self.activateWindow()
         self.grabKeyboard()
         self._update_hover()
+        self._place_toolbar()
         self.update()
 
     def _finish(self):
@@ -245,6 +318,43 @@ class CaptureOverlay(QWidget):
         self.finished.emit()
         super().closeEvent(e)
 
+    # --- historial de anotaciones (deshacer/rehacer) -------------------------
+    def _commit(self, new_shapes: list[shapes.Shape]):
+        self.undo_stack.append(self.shapes)
+        self.redo_stack.clear()
+        self.shapes = new_shapes
+
+    def _undo(self):
+        if self.text_edit or not self.undo_stack:
+            return
+        self.redo_stack.append(self.shapes)
+        self.shapes = self.undo_stack.pop()
+        self.selected = None
+        self.update()
+
+    def _redo(self):
+        if self.text_edit or not self.redo_stack:
+            return
+        self.undo_stack.append(self.shapes)
+        self.shapes = self.redo_stack.pop()
+        self.selected = None
+        self.update()
+
+    def _shape_at(self, pos: QPoint) -> int | None:
+        pt = QPointF(pos)
+        for i in range(len(self.shapes) - 1, -1, -1):
+            if self.shapes[i].hit(pt):
+                return i
+        return None
+
+    def _delete_selected(self):
+        if self.selected is not None:
+            new = list(self.shapes)
+            del new[self.selected]
+            self._commit(new)
+            self.selected = None
+            self.update()
+
     # --- geometría --------------------------------------------------------
     def _handle_points(self, r: QRect) -> dict[str, QPoint]:
         cx, cy = r.center().x(), r.center().y()
@@ -253,7 +363,7 @@ class CaptureOverlay(QWidget):
                 "br": QPoint(x2, y2), "b": QPoint(cx, y2), "bl": QPoint(x1, y2), "l": QPoint(x1, cy)}
 
     def _hit_handle(self, pos: QPoint) -> str | None:
-        if not self.sel:
+        if not self.sel or self.fixed:
             return None
         for name, pt in self._handle_points(self.sel).items():
             if abs(pos.x() - pt.x()) <= HANDLE and abs(pos.y() - pt.y()) <= HANDLE:
@@ -272,17 +382,13 @@ class CaptureOverlay(QWidget):
         if self.sel is not None:
             return
         pos = self.cursor_pos
-        for r in self.window_rects:
-            if r.contains(pos):
-                self.hover_rect = r
-                return
-        for r in self.screen_rects:
+        for r in self.window_rects + self.screen_rects:
             if r.contains(pos):
                 self.hover_rect = r
                 return
 
     def _place_toolbar(self):
-        if not self.sel or self.drag:
+        if not self.sel or self.drag in ("new", "move", "resize"):
             self.toolbar.hide()
             return
         tb = self.toolbar
@@ -307,11 +413,18 @@ class CaptureOverlay(QWidget):
                    "l": Qt.CursorShape.SizeHorCursor, "r": Qt.CursorShape.SizeHorCursor}
         if h and self.drag in (None, "resize"):
             self.setCursor(cursors[h])
+        elif self.drag == "shape":
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
         elif self.sel and self.sel.contains(pos) and self.drag != "new":
-            if self.tool == "text":
+            idx = self._shape_at(pos) if not self.drag else None
+            if idx is not None and (self.tool is None or idx == self.selected):
+                self.setCursor(Qt.CursorShape.OpenHandCursor)
+            elif self.tool == "text":
                 self.setCursor(Qt.CursorShape.IBeamCursor)
             elif self.tool:
                 self.setCursor(Qt.CursorShape.CrossCursor)
+            elif self.fixed:
+                self.setCursor(Qt.CursorShape.ArrowCursor)
             else:
                 self.setCursor(Qt.CursorShape.SizeAllCursor)
         else:
@@ -325,7 +438,7 @@ class CaptureOverlay(QWidget):
             self._commit_text()
             return
         if e.button() == Qt.MouseButton.RightButton:
-            if self.sel is not None:
+            if self.sel is not None and not self.fixed:
                 self._reset_selection()
             else:
                 self._finish()
@@ -333,27 +446,48 @@ class CaptureOverlay(QWidget):
         if e.button() != Qt.MouseButton.LeftButton:
             return
         if self.sel is None:
-            self.drag = "new"
-            self.origin = pos
-            self.sel = QRect(pos, QSize(0, 0))
+            self._begin_new_selection(pos)
         else:
             h = self._hit_handle(pos)
             if h:
                 self.drag, self.handle, self.orig_sel = "resize", h, QRect(self.sel)
             elif self.sel.contains(pos):
-                if self.tool == "text":
-                    self._start_text(pos)
-                elif self.tool:
-                    self.drag = "draw"
-                    self.current = self._new_shape(QPointF(pos))
-                else:
-                    self.drag, self.origin, self.orig_sel = "move", pos, QRect(self.sel)
-            elif not self.shapes:
-                self.drag = "new"
-                self.origin = pos
-                self.sel = QRect(pos, QSize(0, 0))
+                self._press_inside(pos)
+            elif not self.shapes and not self.fixed:
+                self._begin_new_selection(pos)
         self._place_toolbar()
         self.update()
+
+    def _begin_new_selection(self, pos: QPoint):
+        self.drag = "new"
+        self.origin = pos
+        self.sel = QRect(pos, QSize(0, 0))
+        self.history_index = -1
+
+    def _press_inside(self, pos: QPoint):
+        idx = self._shape_at(pos)
+        if self.tool == "text" and idx is not None and isinstance(self.shapes[idx], shapes.TextShape):
+            self._start_text(pos, existing=idx)
+        elif idx is not None and (self.tool is None or idx == self.selected):
+            self.selected = idx
+            self.drag, self.origin = "shape", pos
+            self._drag_shape = self.shapes[idx]
+            self._pre_drag = list(self.shapes)
+        elif self.tool == "text":
+            self.selected = None
+            self._start_text(pos)
+        elif self.tool == "step":
+            n = 1 + max((s.number for s in self.shapes if isinstance(s, shapes.StepShape)), default=0)
+            self._commit(self.shapes + [shapes.StepShape(QPointF(pos), n, self.color, self.pen_width)])
+            self.selected = len(self.shapes) - 1
+        elif self.tool:
+            self.selected = None
+            self.drag = "draw"
+            self.current = self._new_shape(QPointF(pos))
+        else:
+            self.selected = None
+            if not self.fixed:
+                self.drag, self.origin, self.orig_sel = "move", pos, QRect(self.sel)
 
     def mouseMoveEvent(self, e):
         pos = e.position().toPoint()
@@ -380,6 +514,10 @@ class CaptureOverlay(QWidget):
             if "b" in self.handle:
                 y2 = p.y()
             self.sel = self._rect_from(x1, y1, x2, y2)
+        elif self.drag == "shape" and self._drag_shape is not None:
+            d = pos - self.origin
+            self.shapes = list(self.shapes)
+            self.shapes[self.selected] = self._drag_shape.translated(d.x(), d.y())
         elif self.drag == "draw" and self.current:
             self.current.update(QPointF(pos))
         else:
@@ -394,8 +532,15 @@ class CaptureOverlay(QWidget):
             # clic simple: toma la ventana/monitor resaltado
             self.sel = QRect(self.hover_rect) if self.hover_rect else None
         elif self.drag == "draw" and self.current:
-            self.shapes.append(self.current)
+            if not self.current.is_empty():
+                self._commit(self.shapes + [self.current])
+                self.selected = len(self.shapes) - 1
             self.current = None
+        elif self.drag == "shape":
+            if self._pre_drag is not None and self.shapes[self.selected] is not self._drag_shape:
+                self.undo_stack.append(self._pre_drag)
+                self.redo_stack.clear()
+            self._drag_shape, self._pre_drag = None, None
         if self.sel is not None and self.sel.isEmpty():
             self.sel = None
         self.drag, self.handle = None, None
@@ -405,13 +550,21 @@ class CaptureOverlay(QWidget):
         self.update()
 
     def mouseDoubleClickEvent(self, e):
-        if (e.button() == Qt.MouseButton.LeftButton and self.sel and not self.tool
-                and self.sel.contains(e.position().toPoint())):
+        pos = e.position().toPoint()
+        if e.button() != Qt.MouseButton.LeftButton or not self.sel or self.text_edit:
+            return
+        idx = self._shape_at(pos)
+        if idx is not None and isinstance(self.shapes[idx], shapes.TextShape):
+            self._start_text(pos, existing=idx)
+        elif not self.tool and idx is None and self.sel.contains(pos):
             self._copy()
 
     def _reset_selection(self):
         self.sel = None
         self.shapes.clear()
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self.selected = None
         self.current = None
         self.toolbar.select_tool(None)
         self.toolbar.hide()
@@ -422,6 +575,24 @@ class CaptureOverlay(QWidget):
     def _set_tool(self, tool):
         self.tool = tool
         self._update_cursor(self.cursor_pos)
+
+    def _set_color(self, color: QColor):
+        self.color = QColor(color)
+        if self.text_edit:
+            self.text_edit.set_color(self.color)
+        elif self.selected is not None:
+            self._restyle_selected(color=self.color)
+
+    def _set_width(self, width: int):
+        self.pen_width = width
+        if self.selected is not None and not self.text_edit:
+            self._restyle_selected(width=width)
+
+    def _restyle_selected(self, color=None, width=None):
+        new = list(self.shapes)
+        new[self.selected] = new[self.selected].with_style(color, width)
+        self._commit(new)
+        self.update()
 
     def _new_shape(self, pos: QPointF) -> shapes.Shape:
         c, w = self.color, self.pen_width
@@ -440,23 +611,18 @@ class CaptureOverlay(QWidget):
         f.setPixelSize(TEXT_PX.get(self.pen_width, 22))
         return f
 
-    def _start_text(self, pos: QPoint):
-        font = self._text_font()
-        fm = QFontMetrics(font)
-        edit = _TextEdit(self)
-        edit.setFont(font)
-        edit.setFrame(False)
-        edit.setTextMargins(0, 0, 0, 0)
-        edit.setStyleSheet(f"QLineEdit {{ background: rgba(255,255,255,40); color: {self.color.name()};"
-                           f" border: 1px dashed {self.color.name()}; padding: 0px; }}")
-        edit.setFixedHeight(fm.height() + 4)
-        edit.setMinimumWidth(40)
-        edit.resize(40, fm.height() + 4)
-        edit.move(pos.x(), pos.y() - edit.height() // 2)
-
-        def grow(text):
-            edit.resize(max(40, fm.horizontalAdvance(text) + 16), edit.height())
-        edit.textChanged.connect(grow)
+    def _start_text(self, pos: QPoint, existing: int | None = None):
+        if existing is not None:
+            shape = self.shapes[existing]
+            edit = TextEditor(self, shape.font, shape.color, shape.text)
+            edit.move((shape.pos - QPointF(TEXT_INSET, TEXT_INSET)).toPoint())
+            self.editing_index = existing
+            self.selected = None
+        else:
+            font = self._text_font()
+            edit = TextEditor(self, font, self.color)
+            edit.move(pos.x() - TEXT_INSET, pos.y() - edit.height() // 2)
+            self.editing_index = None
         edit.committed.connect(self._commit_text)
         edit.cancelled.connect(lambda: self._commit_text(cancel=True))
         edit.show()
@@ -464,17 +630,27 @@ class CaptureOverlay(QWidget):
         edit.setFocus()
         edit.grabKeyboard()
         self.text_edit = edit
+        self.update()
 
     def _commit_text(self, cancel=False):
         edit, self.text_edit = self.text_edit, None
+        idx, self.editing_index = self.editing_index, None
         if edit is None:
             return
         edit.releaseKeyboard()
-        text = edit.text()
-        if text.strip() and not cancel:
-            # QLineEdit deja ~2px de margen interno + 1px de borde
-            pos = QPointF(edit.x() + 3, edit.y() + (edit.height() - QFontMetrics(edit.font()).height()) / 2)
-            self.shapes.append(shapes.TextShape(pos, text, self.color, edit.font()))
+        text = edit.toPlainText().rstrip("\n")
+        if not cancel:
+            pos = QPointF(edit.x() + TEXT_INSET, edit.y() + TEXT_INSET)
+            new = list(self.shapes)
+            if idx is not None:
+                if text.strip():
+                    new[idx] = shapes.TextShape(pos, text, edit.color, edit.font())
+                else:
+                    del new[idx]
+                self._commit(new)
+            elif text.strip():
+                self._commit(new + [shapes.TextShape(pos, text, edit.color, edit.font())])
+                self.selected = len(self.shapes) - 1
         edit.deleteLater()
         self.grabKeyboard()
         self.setFocus()
@@ -482,13 +658,8 @@ class CaptureOverlay(QWidget):
 
     # --- acciones ---------------------------------------------------------
     def _on_action(self, name):
-        {"undo": self._undo, "pin": self._pin, "save": self._save,
+        {"undo": self._undo, "pin": self._pin, "save": self._save, "ocr": self._ocr,
          "cancel": self._finish, "copy": self._copy}[name]()
-
-    def _undo(self):
-        if self.shapes:
-            self.shapes.pop()
-            self.update()
 
     def render_selection(self) -> QPixmap:
         r, d = self.sel, self.dpr
@@ -505,32 +676,70 @@ class CaptureOverlay(QWidget):
         p.end()
         return out
 
+    def _output(self) -> QPixmap | None:
+        if self.text_edit:
+            self._commit_text()
+        if not self.sel:
+            return None
+        pm = self.render_selection()
+        if not self.fixed:
+            self.captured.emit(pm, self.sel.translated(self.virt.topLeft()))
+        return pm
+
     def _copy(self):
-        if self.sel:
-            copy_pixmap(self.render_selection())
-            self._finish()
+        pm = self._output()
+        if pm is None:
+            return
+        self._finish()
+        if self.fixed:
+            self.editFinished.emit(pm)
+        else:
+            copy_pixmap(pm)
 
     def _pin(self):
-        if self.sel:
-            pm = self.render_selection()
+        if self.fixed:
+            return
+        pm = self._output()
+        if pm is not None:
             pos = self.virt.topLeft() + self.sel.topLeft()
             self._finish()
             self.pinRequested.emit(pm, pos)
 
     def _save(self):
-        if self.sel:
-            pm = self.render_selection()
+        if self.fixed:
+            return
+        pm = self._output()
+        if pm is not None:
             self._finish()
             self.saveRequested.emit(pm)
+
+    def _ocr(self):
+        # Se usa la imagen anotada: lo tapado con "tapar" no debe aparecer en el texto extraído.
+        if self.fixed:
+            return
+        pm = self._output()
+        if pm is not None:
+            self._finish()
+            self.ocrRequested.emit(pm)
+
+    def _cycle_history(self, step: int):
+        """',' recupera la región del recorte anterior; '.' avanza hacia el más reciente."""
+        if self.fixed or self.shapes or not self.history_rects:
+            return
+        i = self.history_index + step
+        if 0 <= i < len(self.history_rects):
+            self.history_index = i
+            self.sel = QRect(self.history_rects[i])
+            self._place_toolbar()
+            self.update()
 
     # --- teclado ----------------------------------------------------------
     def keyPressEvent(self, e):
         k = e.key()
         mods = e.modifiers()
         ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
         if self.text_edit:
-            if k == Qt.Key.Key_Escape:
-                self._commit_text(cancel=True)
             return
         if k == Qt.Key.Key_Escape:
             self._finish()
@@ -540,37 +749,48 @@ class CaptureOverlay(QWidget):
             self._save()
         elif k == Qt.Key.Key_F3 or (ctrl and k == Qt.Key.Key_T):
             self._pin()
+        elif ctrl and (k == Qt.Key.Key_Y or (shift and k == Qt.Key.Key_Z)):
+            self._redo()
         elif ctrl and k == Qt.Key.Key_Z:
             self._undo()
+        elif k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self._delete_selected()
+        elif k == Qt.Key.Key_Comma:
+            self._cycle_history(+1)
+        elif k == Qt.Key.Key_Period:
+            self._cycle_history(-1)
         elif k == Qt.Key.Key_C and not self.sel:
             color = self.img.pixelColor(self._phys(self.cursor_pos))
             QApplication.clipboard().setText(color.name().upper())
             self._finish()
         elif k in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
-            step = 10 if mods & Qt.KeyboardModifier.ShiftModifier else 1
+            step = 10 if shift else 1
             dx = {Qt.Key.Key_Left: -step, Qt.Key.Key_Right: step}.get(k, 0)
             dy = {Qt.Key.Key_Up: -step, Qt.Key.Key_Down: step}.get(k, 0)
-            if self.sel and not self.drag:
+            if self.selected is not None and not self.drag:
+                new = list(self.shapes)
+                new[self.selected] = new[self.selected].translated(dx, dy)
+                self._commit(new)
+            elif self.sel and not self.drag and not self.fixed:
                 r = self.sel.translated(dx, dy)
                 r.moveLeft(max(0, min(r.left(), self.width() - r.width())))
                 r.moveTop(max(0, min(r.top(), self.height() - r.height())))
                 self.sel = r
                 self._place_toolbar()
-            else:
+            elif not self.sel:
                 QCursor.setPos(QCursor.pos() + QPoint(dx, dy))
                 self.cursor_pos = self.mapFromGlobal(QCursor.pos())
                 self._update_hover()
             self.update()
         elif self.sel and not ctrl and k in self.TOOL_KEYS:
-            self.toolbar.select_tool(self.TOOL_KEYS[k], toggle=False)
-            self.tool = self.TOOL_KEYS[k]
+            self.toolbar.select_tool(self.TOOL_KEYS[k])
         else:
             super().keyPressEvent(e)
 
     # --- dibujo -----------------------------------------------------------
     def _phys(self, pos: QPoint) -> QPoint:
-        return QPoint(min(int(pos.x() * self.dpr), self.img.width() - 1),
-                      min(int(pos.y() * self.dpr), self.img.height() - 1))
+        return QPoint(max(0, min(int(pos.x() * self.dpr), self.img.width() - 1)),
+                      max(0, min(int(pos.y() * self.dpr), self.img.height() - 1)))
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -586,29 +806,41 @@ class CaptureOverlay(QWidget):
             p.save()
             p.setClipRect(self.sel)
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            for s in self.shapes + ([self.current] if self.current else []):
-                s.draw(p)
+            for i, s in enumerate(self.shapes):
+                if i != self.editing_index:
+                    s.draw(p)
+            if self.current:
+                self.current.draw(p)
+            if self.selected is not None and self.selected < len(self.shapes):
+                pen = QPen(ACCENT, 1, Qt.PenStyle.DashLine)
+                p.setPen(pen)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+                p.drawRect(self.shapes[self.selected].bounds())
             p.restore()
             p.setPen(QPen(ACCENT, 1))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(self.sel.adjusted(0, 0, -1, -1))
-            if self.drag != "draw":
+            if self.drag not in ("draw", "shape") and not self.fixed:
                 p.setBrush(ACCENT)
                 p.setPen(QPen(QColor("white"), 1))
                 for pt in self._handle_points(self.sel).values():
                     p.drawRect(QRect(pt.x() - 3, pt.y() - 3, 6, 6))
-            self._draw_size_label(p)
+            if not self.fixed:
+                self._draw_size_label(p)
         elif self.hover_rect is not None:
             p.setPen(QPen(ACCENT, 3))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(self.hover_rect.adjusted(1, 1, -2, -2))
 
-        if self.sel is None or self.drag in ("new", "resize"):
+        if not self.fixed and (self.sel is None or self.drag in ("new", "resize")):
             self._draw_magnifier(p, self.cursor_pos)
 
     def _draw_size_label(self, p: QPainter):
         r = self.sel
         text = f"{round(r.width() * self.dpr)} × {round(r.height() * self.dpr)}"
+        if self.history_index >= 0:
+            text += f"   historial {self.history_index + 1}/{len(self.history_rects)}"
         fm = p.fontMetrics()
         box = QRect(r.left(), r.top() - 24, fm.horizontalAdvance(text) + 12, 20)
         if box.top() < 0:

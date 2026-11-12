@@ -5,20 +5,24 @@ from PySide6.QtCore import QPoint, QPointF, QRect, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QMenu, QWidget
 
+from .config import Config
 from .utils import ACCENT, copy_pixmap, save_pixmap
 
 
 class PinWindow(QWidget):
     closed = Signal(object)
     closeAllRequested = Signal()
+    annotateRequested = Signal(object)   # self
+    ocrRequested = Signal(QPixmap)
 
     MIN_SCALE, MAX_SCALE = 0.1, 8.0
 
-    def __init__(self, pixmap: QPixmap, pos: QPoint):
+    def __init__(self, pixmap: QPixmap, pos: QPoint, config: Config | None = None):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                          | Qt.WindowType.Tool)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("Recorte fijado")
+        self.config = config
         self.pixmap = pixmap
         self.base_size = pixmap.deviceIndependentSize().toSize()
         self.scale = 1.0
@@ -26,6 +30,14 @@ class PinWindow(QWidget):
         self.resize(self.base_size)
         self.move(pos)
         self.setCursor(Qt.CursorShape.SizeAllCursor)
+
+    def set_pixmap(self, pixmap: QPixmap):
+        """Reemplaza la imagen (p. ej. tras anotarla) y vuelve a zoom 100%."""
+        self.pixmap = pixmap
+        self.base_size = pixmap.deviceIndependentSize().toSize()
+        self.scale = 1.0
+        self.resize(self.base_size)
+        self.update()
 
     # --- dibujo -----------------------------------------------------------
     def paintEvent(self, _):
@@ -93,6 +105,8 @@ class PinWindow(QWidget):
             copy_pixmap(self.pixmap)
         elif ctrl and k == Qt.Key.Key_S:
             self.save()
+        elif k == Qt.Key.Key_Space:
+            self.annotateRequested.emit(self)
         elif ctrl and k == Qt.Key.Key_0:
             self.set_scale(1.0)
         elif k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
@@ -111,6 +125,8 @@ class PinWindow(QWidget):
         m = QMenu(self)
         m.addAction("Copiar\tCtrl+C", lambda: copy_pixmap(self.pixmap))
         m.addAction("Guardar como…\tCtrl+S", self.save)
+        m.addAction("Anotar…\tEspacio", lambda: self.annotateRequested.emit(self))
+        m.addAction("Extraer texto (OCR)", lambda: self.ocrRequested.emit(self.pixmap))
         m.addSeparator()
         m.addAction("Zoom 100%\tCtrl+0", lambda: self.set_scale(1.0))
         op = m.addMenu("Opacidad")
@@ -128,7 +144,7 @@ class PinWindow(QWidget):
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, False)
         self.show()
         try:
-            save_pixmap(self.pixmap, self)
+            save_pixmap(self.pixmap, self, self.config)
         finally:
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
             self.show()

@@ -14,7 +14,7 @@ has_cinnamon() { gsettings list-schemas 2>/dev/null | grep -qx org.cinnamon.desk
 
 if [[ "${1:-}" == "--uninstall" ]]; then
   "$BIN" quit 2>/dev/null || true
-  has_cinnamon && python3 "$DIR/scripts/keybindings.py" remove
+  has_cinnamon && PYTHONPATH="$DIR" python3 -m recortes.keybindings remove
   rm -f "$BIN" "$DESKTOP" "$AUTOSTART"
   echo "Recortes desinstalado."
   exit 0
@@ -64,7 +64,7 @@ echo "X-GNOME-Autostart-enabled=true" >> "$AUTOSTART"
 # 4) Atajos globales
 if has_cinnamon; then
   echo "Atajos de Cinnamon:"
-  python3 "$DIR/scripts/keybindings.py" install "$BIN" "$CAPTURE_KEY" "$PIN_KEY"
+  PYTHONPATH="$DIR" python3 -m recortes.keybindings install "$BIN" "$CAPTURE_KEY" "$PIN_KEY"
 else
   echo "No es Cinnamon: asigná manualmente '$BIN capture' y '$BIN pin' a atajos de tu escritorio."
 fi

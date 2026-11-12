@@ -1,67 +1,92 @@
 # Recortes
 
-Capturas de pantalla al estilo Snipaste para Linux (X11). Python 3 + PySide6 (Qt 6, LGPL).
+Capturas de pantalla al estilo Snipaste para Linux. Python 3 + PySide6 (Qt 6, LGPL).
+Probado en Linux Mint 22 / Cinnamon / X11. Wayland: experimental, sin probar en sesión real.
 
 ## Instalación
 
+**Paquete (recomendado para distribuir):**
 ```bash
-./install.sh                 # venv + dependencias, lanzador, autoarranque y atajos F1/F3 (Cinnamon)
-CAPTURE_KEY='<Primary><Shift>a' PIN_KEY='<Primary><Shift>p' ./install.sh   # otras teclas
+packaging/build_deb.sh                       # genera dist/recortes_<versión>_amd64.deb
+sudo apt install ./dist/recortes_*_amd64.deb
+sudo apt install tesseract-ocr tesseract-ocr-spa   # opcional, para OCR
+```
+Luego, en *Configuración…* (bandeja), activar atajos y autoarranque.
+
+**Desde el código (sin sudo):**
+```bash
+./install.sh                 # venv, lanzador, autoarranque y atajos F1/F3 (Cinnamon)
+CAPTURE_KEY='Ctrl+Shift+A' PIN_KEY='Ctrl+Shift+P' ./install.sh
 ./install.sh --uninstall
 ```
-
-Recomendado (requisito de Qt ≥ 6.5 en X11): `sudo apt install libxcb-cursor0`.
-Si no está instalado, el instalador lo descarga y lo deja dentro del venv.
 
 ## Uso
 
 | Acción | Cómo |
 |---|---|
-| Capturar | `F1`, clic en el ícono de la bandeja, o `recortes capture` |
+| Capturar | `F1`, clic en la bandeja o `recortes capture` |
 | Fijar el portapapeles (imagen o texto) | `F3` o `recortes pin` |
-| Cerrar todos los fijados / salir | `recortes close-pins` / `recortes quit` |
+| Historial de recortes | Bandeja → Historial (clic = fijar) |
+| Configuración | Bandeja → Configuración… o `recortes settings` |
+| Cerrar fijados / salir | `recortes close-pins` / `recortes quit` |
 
 **Durante la captura**
 
-- Pasar el mouse resalta la ventana o el monitor; un clic lo selecciona. Arrastrar dibuja un área.
+- Pasar el mouse resalta ventana o monitor; clic lo selecciona; arrastrar dibuja un área.
 - Asas para redimensionar; arrastrar adentro mueve; flechas mueven 1 px (Shift: 10 px).
+- `,` / `.` recuperan regiones de recortes anteriores.
 - Lupa con coordenadas y color; `C` (sin selección) copia el color en HEX.
-- Herramientas: rectángulo `R`, elipse `E`, flecha `A`, lápiz `P`, resaltador `M`, texto `T`, pixelar `X`, tapar `B`; 6 colores y 3 grosores.
-- **Datos sensibles:** usar *tapar* (`B`, negro sólido). El pixelado no es seguro para texto: puede revertirse parcialmente.
-- `Enter` / `Ctrl+C` / doble clic: copiar · `Ctrl+S`: guardar · `F3` / `Ctrl+T`: fijar · `Ctrl+Z`: deshacer
-- Clic derecho: descartar la selección (o salir si no hay) · `Esc`: salir.
+- Herramientas: rectángulo `R`, elipse `E`, flecha `A`, lápiz `P`, resaltador `M`, texto `T`,
+  numeración `N`, pixelar `X`, tapar `B`; 6 colores, 3 grosores.
+- **Editar anotaciones:** clic sobre una forma la selecciona; arrastrar la mueve; `Supr` la borra;
+  cambiar color/grosor la modifica; flechas la desplazan. Doble clic sobre un texto lo edita.
+- Texto: `Enter` confirma, `Shift+Enter` nueva línea, `Esc` cancela.
+- **Datos sensibles:** usar *tapar* (`B`). El pixelado puede revertirse parcialmente en texto.
+- `Enter` / `Ctrl+C` / doble clic: copiar · `Ctrl+S`: guardar · `F3`: fijar · `Aa`: OCR
+- `Ctrl+Z` deshacer · `Ctrl+Y` rehacer · clic derecho: descartar selección · `Esc`: salir.
 
 **Recorte fijado**
 
-- Arrastrar para mover, rueda para zoom, `Ctrl`+rueda para opacidad, flechas para mover.
-- `Ctrl+C` copiar, `Ctrl+S` guardar, `Ctrl+0` zoom 100 %, doble clic o `Esc` cerrar; menú con clic derecho.
+- Arrastrar mueve, rueda zoom, `Ctrl`+rueda opacidad, `Espacio` anotar, doble clic/`Esc` cerrar.
+- Menú contextual: copiar, guardar, anotar, extraer texto (OCR), zoom, opacidad.
 
-## Errores
+## Privacidad y errores
 
-Los errores no cierran la app: se registran en `~/.local/state/recortes/recortes.log` y se avisa en la bandeja.
+- Historial en `~/.local/share/recortes/history` (permisos 0700). Se desactiva o vacía desde la bandeja/configuración.
+- El OCR usa la imagen anotada: lo tapado no se extrae. Corre localmente (Tesseract).
+- Errores: no cierran la app; se registran en `~/.local/state/recortes/recortes.log`.
+
+## Wayland (experimental)
+
+La app corre sobre XWayland y pide la imagen al portal de escritorio. Sin autodetección de
+ventanas. No probado en una sesión Wayland real.
 
 ## Pruebas
 
 ```bash
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest discover -s tests -v
 ```
-
-Simulan mouse y teclado sobre una captura sintética; no tocan la pantalla real.
+Simulan mouse y teclado sobre capturas sintéticas; no tocan la pantalla ni la configuración real.
 
 ## Estructura
 
 ```
 recortes/
-  app.py         proceso residente: bandeja, instancia única (QLocalServer), comandos
-  capture.py     overlay de captura, lupa, barra de herramientas
-  shapes.py      anotaciones (rect, elipse, flecha, lápiz, resaltador, texto, mosaico)
-  pin.py         ventana fijada
-  x11windows.py  detección de ventanas vía python-xlib
-  utils.py       guardar, portapapeles, íconos
-scripts/keybindings.py   atajos globales de Cinnamon (gsettings)
+  app.py             proceso residente: bandeja, instancia única, coordinación
+  capture.py         overlay de captura/edición, lupa, barra de herramientas
+  shapes.py          anotaciones
+  pin.py             ventana fijada
+  history.py         historial de recortes
+  ocr.py             extracción de texto (tesseract)
+  config.py          configuración y autoarranque
+  settings_dialog.py diálogo de configuración
+  keybindings.py     atajos globales de Cinnamon
+  wayland.py         captura vía portal (experimental)
+  x11windows.py      detección de ventanas
+packaging/build_deb.sh
 ```
 
-## Limitaciones conocidas
+## Licencias
 
-- Solo X11. En Wayland la captura y las ventanas "siempre arriba" requieren el portal de escritorio y no están implementadas.
-- Los atajos globales se registran en Cinnamon; en otros escritorios hay que asignarlos a mano.
+PySide6/Qt se distribuyen bajo LGPL-3.0 como bibliotecas dinámicas sin modificar
+(ver `/usr/share/doc/recortes/` en el paquete).

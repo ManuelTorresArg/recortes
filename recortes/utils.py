@@ -4,41 +4,34 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSettings, QStandardPaths, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QFileDialog
+
+from .config import Config
 
 ACCENT = QColor("#1e90ff")
 
 
-def settings() -> QSettings:
-    return QSettings("recortes", "recortes")
+FILTERS = {"png": "PNG (*.png)", "jpg": "JPEG (*.jpg *.jpeg)", "webp": "WebP (*.webp)"}
 
 
-def default_save_dir() -> Path:
-    last = settings().value("last_dir", "", type=str)
-    if last and Path(last).is_dir():
-        return Path(last)
-    pics = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)
-    d = Path(pics or Path.home()) / "Recortes"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
-def save_pixmap(pixmap: QPixmap, parent=None) -> str | None:
-    name = datetime.now().strftime("Recorte_%Y-%m-%d_%H-%M-%S.png")
-    path, _ = QFileDialog.getSaveFileName(
-        parent, "Guardar recorte", str(default_save_dir() / name),
-        "PNG (*.png);;JPEG (*.jpg *.jpeg);;WebP (*.webp);;BMP (*.bmp)")
+def save_pixmap(pixmap: QPixmap, parent=None, config: Config | None = None) -> str | None:
+    config = config or Config()
+    fmt = config.get("format") if config.get("format") in FILTERS else "png"
+    name = datetime.now().strftime(f"Recorte_%Y-%m-%d_%H-%M-%S.{fmt}")
+    filters = [FILTERS[fmt]] + [v for k, v in FILTERS.items() if k != fmt] + ["BMP (*.bmp)"]
+    path, _ = QFileDialog.getSaveFileName(parent, "Guardar recorte", str(config.save_dir() / name),
+                                          ";;".join(filters))
     if not path:
         return None
     if not Path(path).suffix:
-        path += ".png"
+        path += f".{fmt}"
     img = pixmap.toImage()
     quality = 92 if Path(path).suffix.lower() in (".jpg", ".jpeg", ".webp") else -1
     if not img.save(path, None, quality):
         return None
-    settings().setValue("last_dir", str(Path(path).parent))
+    config.set("last_dir", str(Path(path).parent))
     return path
 
 

@@ -161,9 +161,10 @@ class OverlayTest(unittest.TestCase):
 
     def test_all_tools_draw_without_errors(self):
         self.select()
-        for key in ("rect", "ellipse", "arrow", "pen", "marker", "mosaic", "redact"):
+        tools = ("rect", "ellipse", "arrow", "pen", "marker", "mosaic", "redact")
+        for i, key in enumerate(tools):  # posiciones distintas: un clic sobre la forma seleccionada la mueve
             self.o.toolbar.select_tool(key)
-            drag(self.o, QPoint(260, 200), QPoint(330, 260))
+            drag(self.o, QPoint(210 + i * 50, 160), QPoint(250 + i * 50, 200))
         self.assertEqual(len(self.o.shapes), 7)
         self.o.grab()  # fuerza un paintEvent completo
         self.o.render_selection()
