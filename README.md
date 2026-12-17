@@ -7,7 +7,7 @@ Probado en Linux Mint 22 / Cinnamon / X11. Wayland: experimental, sin probar en 
 
 **Paquete (recomendado para distribuir):**
 ```bash
-packaging/build_deb.sh                       # genera dist/recortes_<versión>_amd64.deb
+packaging/build_deb.sh                       # genera dist/recortes_<versión>_<arch>.deb (+ .sha256)
 sudo apt install ./dist/recortes_*_amd64.deb
 sudo apt install tesseract-ocr tesseract-ocr-spa   # opcional, para OCR
 ```
@@ -83,7 +83,10 @@ recortes/
   keybindings.py     atajos globales de Cinnamon
   wayland.py         captura vía portal (experimental)
   x11windows.py      detección de ventanas
-packaging/build_deb.sh
+packaging/
+  build_deb.sh       generador de paquete .deb (incluye postinst/prerm/postrm y validación)
+  recortes.svg       ícono vectorial
+  recortes.1         página de manual
 ```
 
 ## Licencias

@@ -57,9 +57,10 @@ def text_to_pixmap(text: str, max_width: int = 640) -> QPixmap:
 
 
 def app_icon() -> QIcon:
-    themed = QIcon.fromTheme("accessories-screenshot")
-    if not themed.isNull():
-        return themed
+    for name in ("recortes", "accessories-screenshot"):
+        themed = QIcon.fromTheme(name)
+        if not themed.isNull():
+            return themed
     pm = QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)

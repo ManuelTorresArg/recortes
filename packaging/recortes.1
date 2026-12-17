@@ -1,0 +1,47 @@
+.TH RECORTES 1 "2026" "Recortes" "Manual de usuario"
+.SH NOMBRE
+recortes \- capturas de pantalla, anotaciones y recortes fijados al estilo Snipaste
+.SH SINOPSIS
+.B recortes
+[\fICOMANDO\fR]
+.SH DESCRIPCIÓN
+.B Recortes
+es una herramienta de capturas de pantalla para Linux pensada principalmente para X11
+(con soporte experimental para Wayland vía portal de escritorio). Permite seleccionar
+regiones o ventanas, anotar con formas, flechas, texto, numeración, pixelado y tapado,
+fijar recortes como ventanas flotantes siempre visibles, consultar historial y extraer
+texto mediante OCR local (Tesseract).
+.PP
+Sin argumentos inicia el proceso residente en la bandeja del sistema. Si ya hay una
+instancia en ejecución, el comando se reenvía a dicha instancia.
+.SH COMANDOS
+.TP
+.B capture
+Inicia una captura de pantalla.
+.TP
+.B pin
+Fija el contenido actual del portapapeles (imagen o texto) en pantalla.
+.TP
+.B close\-pins
+Cierra todos los recortes fijados.
+.TP
+.B settings
+Abre el diálogo de configuración (carpeta de guardado, historial, OCR, atajos y autoarranque).
+.TP
+.B quit
+Cierra el proceso residente de Recortes.
+.SH ARCHIVOS
+.TP
+.I ~/.config/recortes/recortes.conf
+Configuración del usuario.
+.TP
+.I ~/.config/autostart/recortes.desktop
+Entrada de autoarranque (gestionada desde Configuración).
+.TP
+.I ~/.local/share/recortes/history
+Historial local de recortes (permisos 0700).
+.TP
+.I ~/.local/state/recortes/recortes.log
+Registro de errores de la aplicación.
+.SH VÉASE TAMBIÉN
+.BR tesseract (1)
